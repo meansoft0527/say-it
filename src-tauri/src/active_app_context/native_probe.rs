@@ -45,6 +45,7 @@ struct ProbeResponse {
     status: String,
     source: String,
     selected_text: String,
+    focused_field: String,
     focused_text: String,
     caret_context: String,
     visible_text: Vec<String>,
@@ -320,6 +321,7 @@ pub(crate) fn capture(
     context.selected_text = (!response.selected_text.is_empty()).then_some(response.selected_text);
     context.selection_bounds = response.selection_bounds;
     context.selection_editable = response.selection_editable;
+    context.focused_field = (!response.focused_field.is_empty()).then_some(response.focused_field);
     context.focused_text = (!response.focused_text.is_empty()).then_some(response.focused_text);
     context.caret_context = (!response.caret_context.is_empty()).then_some(response.caret_context);
     context.visible_text = response.visible_text;
@@ -380,9 +382,10 @@ mod tests {
     #[test]
     fn response_decodes_selection_metadata() {
         let response: ProbeResponse = serde_json::from_str(
-            r#"{"protocolVersion":1,"requestId":7,"status":"captured","selectedText":"hello","selectionBounds":{"x":-120.5,"y":48,"width":200,"height":32},"selectionEditable":false}"#,
+            r#"{"protocolVersion":1,"requestId":7,"status":"captured","selectedText":"hello","focusedField":"处置意见","selectionBounds":{"x":-120.5,"y":48,"width":200,"height":32},"selectionEditable":false}"#,
         )
         .unwrap();
+        assert_eq!(response.focused_field, "处置意见");
         assert_eq!(response.selection_editable, Some(false));
         assert_eq!(
             response.selection_bounds.as_ref().map(|value| value.x),

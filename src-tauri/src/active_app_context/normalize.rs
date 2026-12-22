@@ -70,6 +70,12 @@ pub(crate) fn enforce_total_budget(context: &mut CapturedActiveAppContext, max_c
         &mut seen,
     );
     take_option(
+        &mut context.focused_field,
+        &mut remaining,
+        &mut truncated,
+        &mut seen,
+    );
+    take_option(
         &mut context.focused_text,
         &mut remaining,
         &mut truncated,
@@ -104,6 +110,7 @@ pub(crate) fn enforce_total_budget(context: &mut CapturedActiveAppContext, max_c
 
 /// 选区是待编辑的原文，不能像提示词上下文一样折叠换行和空格。
 pub(crate) fn enforce_selection_budget(context: &mut CapturedActiveAppContext, max_chars: usize) {
+    context.focused_field = None;
     context.focused_text = None;
     context.caret_context = None;
     context.visible_text.clear();
@@ -133,6 +140,7 @@ mod tests {
     fn budget_follows_context_priority() {
         let mut context = CapturedActiveAppContext {
             selected_text: Some("123".into()),
+            focused_field: Some("字段".into()),
             focused_text: Some("45".into()),
             document_text: vec!["67890".into()],
             ocr_text: vec!["abc".into()],
@@ -140,8 +148,9 @@ mod tests {
         };
         enforce_total_budget(&mut context, 7);
         assert_eq!(context.selected_text.as_deref(), Some("123"));
+        assert_eq!(context.focused_field.as_deref(), Some("字段"));
         assert_eq!(context.focused_text.as_deref(), Some("45"));
-        assert_eq!(context.document_text, vec!["67"]);
+        assert!(context.document_text.is_empty());
         assert!(context.ocr_text.is_empty());
         assert!(context.truncated);
     }

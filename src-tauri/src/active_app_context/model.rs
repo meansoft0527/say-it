@@ -317,6 +317,8 @@ pub(crate) struct CapturedActiveAppContext {
     pub(crate) selected_text: Option<String>,
     pub(crate) selection_bounds: Option<ContextBounds>,
     pub(crate) selection_editable: Option<bool>,
+    /// 当前焦点控件的字段名称，如「处置意见」，供提示词按字段决定输出格式。
+    pub(crate) focused_field: Option<String>,
     pub(crate) focused_text: Option<String>,
     pub(crate) caret_context: Option<String>,
     pub(crate) visible_text: Vec<String>,
@@ -490,6 +492,13 @@ impl CapturedActiveAppContext {
             lines.push(format!("选中文本：{value}"));
         }
         if let Some(value) = self
+            .focused_field
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
+            lines.push(format!("当前输入字段：{value}"));
+        }
+        if let Some(value) = self
             .focused_text
             .as_deref()
             .filter(|value| !value.is_empty())
@@ -527,6 +536,10 @@ impl CapturedActiveAppContext {
         self.selected_text
             .as_deref()
             .is_some_and(|value| !value.is_empty())
+            || self
+                .focused_field
+                .as_deref()
+                .is_some_and(|value| !value.is_empty())
             || self
                 .focused_text
                 .as_deref()
@@ -677,6 +690,7 @@ mod tests {
             app_name: "Code".into(),
             window_title: Some("main.rs".into()),
             selected_text: Some("选区".into()),
+            focused_field: Some("处置意见".into()),
             focused_text: Some("输入".into()),
             caret_context: Some("光标".into()),
             visible_text: vec!["可见".into()],
@@ -686,7 +700,7 @@ mod tests {
         };
         assert_eq!(
             context.format_for_prompt(),
-            "应用：Code\n窗口：main.rs\n选中文本：选区\n当前输入区域：输入\n光标附近内容：光标\n当前可见文字：可见\n当前文档文字：文档\n窗口可见文字：OCR"
+            "应用：Code\n窗口：main.rs\n选中文本：选区\n当前输入字段：处置意见\n当前输入区域：输入\n光标附近内容：光标\n当前可见文字：可见\n当前文档文字：文档\n窗口可见文字：OCR"
         );
     }
 

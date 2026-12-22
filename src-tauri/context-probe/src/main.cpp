@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cwctype>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <sstream>
@@ -81,6 +82,7 @@ struct Result {
     std::string status = "empty";
     std::string source;
     std::wstring selectedText;
+    std::wstring focusedField;
     std::wstring focusedText;
     std::wstring caretContext;
     std::vector<std::wstring> visibleText;
@@ -252,6 +254,7 @@ std::string serializeResult(const Result& result) {
     json << "{\"protocolVersion\":1,\"requestId\":" << result.requestId
          << ",\"status\":\"" << result.status << "\",\"source\":\"" << result.source
          << "\",\"selectedText\":\"" << jsonEscape(result.selectedText)
+         << "\",\"focusedField\":\"" << jsonEscape(result.focusedField)
          << "\",\"focusedText\":\"" << jsonEscape(result.focusedText)
          << "\",\"caretContext\":\"" << jsonEscape(result.caretContext)
          << "\",\"visibleText\":";
@@ -481,6 +484,61 @@ bool elementIsPassword(IUIAutomationElement* element) {
     if (!element) return false;
     BOOL value = FALSE;
     return SUCCEEDED(element->get_CurrentIsPassword(&value)) && value == TRUE;
+}
+
+constexpr size_t kMaxFieldLabelChars = 80;
+
+bool isGenericFieldLabel(std::wstring value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](wchar_t ch) {
+        return static_cast<wchar_t>(std::towlower(ch));
+    });
+    static const std::wstring generic[] = {
+        L"edit", L"text", L"text box", L"textbox", L"input", L"input field",
+        L"combo box", L"combobox", L"document", L"pane", L"panel", L"button", L"page",
+        L"编辑", L"输入框", L"文本框", L"编辑框", L"输入", L"文本", L"组合框", L"文档",
+        L"窗格", L"面板", L"按钮", L"页面",
+    };
+    return std::find(std::begin(generic), std::end(generic), value) != std::end(generic);
+}
+
+std::wstring bstrValue(BSTR value) {
+    if (!value) return {};
+    std::wstring result(value, SysStringLen(value));
+    SysFreeString(value);
+    return trim(result);
+}
+
+std::wstring readFieldLabel(IUIAutomationElement* element) {
+    if (!element) return {};
+    CONTROLTYPEID controlType = 0;
+    if (FAILED(element->get_CurrentControlType(&controlType))
+        || (controlType != UIA_EditControlTypeId && controlType != UIA_ComboBoxControlTypeId)) {
+        return {};
+    }
+    BSTR name = nullptr;
+    std::wstring label;
+    if (SUCCEEDED(element->get_CurrentName(&name))) label = bstrValue(name);
+    if (label.empty()) {
+        ComPtr<IUIAutomationLegacyIAccessiblePattern> legacy;
+        if (SUCCEEDED(element->GetCurrentPatternAs(
+                UIA_LegacyIAccessiblePatternId,
+                __uuidof(IUIAutomationLegacyIAccessiblePattern),
+                reinterpret_cast<void**>(legacy.put()))) && legacy) {
+            BSTR legacyName = nullptr;
+            if (SUCCEEDED(legacy->get_CurrentName(&legacyName))) label = bstrValue(legacyName);
+        }
+    }
+    if (label.empty() || isGenericFieldLabel(label)) return {};
+    if (label.size() > kMaxFieldLabelChars) {
+        label.resize(kMaxFieldLabelChars);
+        label = trim(label);
+    }
+    return label;
+}
+
+void captureFieldLabel(IUIAutomationElement* element, Result& result) {
+    std::wstring label = readFieldLabel(element);
+    if (!label.empty()) result.focusedField = std::move(label);
 }
 
 bool focusMatchesTarget(IUIAutomationElement* element, DWORD pid, const std::wstring& targetName) {
@@ -880,6 +938,29 @@ std::wstring variantText(const VARIANT& value) {
     }
     VariantClear(&converted);
     return {};
+}
+
+// 网页输入框常在 IA2 阶段就凑够正文，跳过 UIA 焦点查询；这里复用已取得的定点
+// 无障碍对象补一个字段名称，避免为了标签再做一次可能很慢的跨进程调用。
+void captureMsaaFieldLabel(IAccessible* accessible, Result& result) {
+    if (!accessible || !result.focusedField.empty()) return;
+    VARIANT self;
+    VariantInit(&self);
+    self.vt = VT_I4;
+    self.lVal = CHILDID_SELF;
+    VARIANT role;
+    VariantInit(&role);
+    const bool isText = SUCCEEDED(accessible->get_accRole(self, &role))
+        && role.vt == VT_I4
+        && role.lVal == ROLE_SYSTEM_TEXT;
+    VariantClear(&role);
+    if (!isText) return;
+    BSTR name = nullptr;
+    std::wstring label;
+    if (SUCCEEDED(accessible->get_accName(self, &name))) label = bstrValue(name);
+    if (label.empty() || isGenericFieldLabel(label)) return;
+    if (label.size() > kMaxFieldLabelChars) label.resize(kMaxFieldLabelChars);
+    result.focusedField = trim(std::move(label));
 }
 
 std::wstring dispatchPath(IDispatch* root, std::initializer_list<const wchar_t*> path) {
@@ -1395,6 +1476,7 @@ Result capture(const Request& request) {
             sensitive = true;
             result.diagnostics.push_back(L"鼠标所在控件为受保护输入框，已停止读取。 ");
         } else if (accessible) {
+            captureMsaaFieldLabel(accessible.get(), result);
             if (browser) readIa2Accessible(accessible.get(), result, request.maxChars, &request.cursor);
             if (textSize(result) == before) readMsaaAccessible(accessible.get(), result);
         }
@@ -1424,6 +1506,7 @@ Result capture(const Request& request) {
             return result;
         }
         if (pointed) {
+            captureFieldLabel(pointed.get(), result);
             const size_t before = textSize(result);
             const auto pointStarted = Clock::now();
             if (browser) readIa2(pointed.get(), result, request.maxChars);
@@ -1446,6 +1529,7 @@ Result capture(const Request& request) {
             result.diagnostics.push_back(L"焦点位于密码控件，已停止读取。 ");
             return result;
         }
+        if (focused && result.focusedField.empty()) captureFieldLabel(focused.get(), result);
     }
     auto tryReader = [&](const std::string& reader) {
         if (textSize(result) >= kMinimumUsefulChars || sensitive) return;
@@ -1506,6 +1590,12 @@ Result capture(const Request& request) {
             result.documentText = cached->second.text;
             result.diagnostics.push_back(L"复用了 2 秒内的限长文档正文缓存。 ");
         }
+    }
+    // 少数控件把当前值当作可访问名称；此时它不是字段标签，不能进入提示词。
+    if (!result.focusedField.empty()
+        && (result.focusedField == result.focusedText
+            || result.focusedField == result.selectedText)) {
+        result.focusedField.clear();
     }
     enforceBudget(result, request.maxChars);
     if (!result.documentText.empty()) {
@@ -1568,6 +1658,7 @@ int runSelfTests() {
     Result budget;
     budget.requestId = 42;
     budget.selectedText = L"selected";
+    budget.focusedField = L"Owner";
     budget.focusedText = L"focused";
     budget.documentText = {L"document"};
     enforceBudget(budget, 10);
@@ -1584,6 +1675,7 @@ int runSelfTests() {
     budget.selectionEditable = false;
     const std::string response = serializeResult(budget);
     if (response.find("\"requestId\":42") == std::string::npos
+        || response.find("\"focusedField\":\"Owner\"") == std::string::npos
         || response.find("\"status\":\"captured\"") == std::string::npos
         || response.find("\"selectionBounds\":{\"x\":-120.5") == std::string::npos
         || response.find("\"selectionEditable\":false") == std::string::npos) return 13;
