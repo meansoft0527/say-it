@@ -168,6 +168,59 @@ fn distribute_runtime_libs() {
         }
         copy_if_changed(source, &stage_dir.join(name));
     }
+    #[cfg(target_os = "windows")]
+    copy_vc_runtime_libs(&stage_dir);
+}
+
+/// 内网离线电脑通常没有安装 Visual C++ 运行库，而 sherpa/transcribe/onnxruntime 等 C++ 动态库依赖它。
+/// 从本机 Visual Studio 的官方可再发行组件目录同步 x64 运行库到打包资源，随安装包部署到主程序目录。
+#[cfg(target_os = "windows")]
+fn copy_vc_runtime_libs(stage_dir: &std::path::Path) {
+    let mut redist_dirs = Vec::new();
+    for env_name in ["ProgramFiles", "ProgramFiles(x86)"] {
+        let Ok(base) = std::env::var(env_name) else {
+            continue;
+        };
+        let vs_root = std::path::Path::new(&base).join("Microsoft Visual Studio");
+        let Ok(editions) = std::fs::read_dir(&vs_root) else {
+            continue;
+        };
+        for edition in editions.flatten() {
+            let msvc_redist = edition.path().join("VC").join("Redist").join("MSVC");
+            let Ok(versions) = std::fs::read_dir(&msvc_redist) else {
+                continue;
+            };
+            let mut version_dirs: Vec<_> = versions.flatten().map(|entry| entry.path()).collect();
+            version_dirs.sort();
+            for version in version_dirs.iter().rev() {
+                let x64 = version.join("x64");
+                redist_dirs.push(x64.join("Microsoft.VC143.CRT"));
+                redist_dirs.push(x64.join("Microsoft.VC143.Concurrency"));
+            }
+        }
+    }
+    let mut copied = Vec::new();
+    for dir in redist_dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension() != Some(std::ffi::OsStr::new("dll")) {
+                continue;
+            }
+            let name = path.file_name().expect("运行库路径缺少文件名");
+            if !copied.contains(&name.to_os_string()) {
+                copy_if_changed(&path, &stage_dir.join(name));
+                copied.push(name.to_os_string());
+            }
+        }
+    }
+    for required in ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"] {
+        if !copied.iter().any(|name| name == required) {
+            panic!("未找到 VC++ 运行库 {required}，请安装 Visual Studio 2022 C++ 生成工具后重试");
+        }
+    }
 }
 
 fn sync_transcribe_libs(

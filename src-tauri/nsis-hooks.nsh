@@ -13,6 +13,9 @@
   Delete "$INSTDIR\sherpa-onnx-cxx-api.dll"
   Delete "$INSTDIR\transcribe.dll"
   Delete "$INSTDIR\ggml*.dll"
+  Delete "$INSTDIR\msvcp140*.dll"
+  Delete "$INSTDIR\vcruntime140*.dll"
+  Delete "$INSTDIR\concrt140.dll"
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -105,6 +108,9 @@
   Delete "$INSTDIR\sherpa-onnx-cxx-api.dll"
   Delete "$INSTDIR\transcribe.dll"
   Delete "$INSTDIR\ggml*.dll"
+  Delete "$INSTDIR\msvcp140*.dll"
+  Delete "$INSTDIR\vcruntime140*.dll"
+  Delete "$INSTDIR\concrt140.dll"
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
